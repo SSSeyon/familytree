@@ -30,11 +30,12 @@ export function toggleTheme() {
 }
 
 // Hard refresh: drop the offline copy and cached files, then load everything fresh.
-// Personal choices (language, theme, "me") are kept.
+// Personal choices (language, theme, "me") are kept. Other apps share this address,
+// so only our own worker and caches are touched.
 export async function hardRefresh() {
   try { localStorage.removeItem('ft.cache'); } catch (e) {}
-  try { for (const r of await navigator.serviceWorker?.getRegistrations?.() || []) await r.unregister(); } catch (e) {}
-  try { for (const k of await caches.keys()) await caches.delete(k); } catch (e) {}
+  try { for (const r of await navigator.serviceWorker?.getRegistrations?.() || []) if (r.scope.startsWith(new URL('./',location.href).href)) await r.unregister(); } catch (e) {}
+  try { for (const k of await caches.keys()) if (k.startsWith('ft-')) await caches.delete(k); } catch (e) {}
   location.reload();
 }
 
