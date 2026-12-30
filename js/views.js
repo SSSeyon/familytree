@@ -1,5 +1,5 @@
 // Family (focus) view, relationship finder, timeline, gallery and stats.
-import { store, person, parentsOf, unionsOf, spouseIn, kidsOf, siblingsOf, displayName, lifeSpan, isLiving, fmtDate, search, contextLine, allPeople, founders, mainFounder, isNamed, descendants, childrenOf } from './data.js';
+import { store, initials, person, parentsOf, unionsOf, spouseIn, kidsOf, siblingsOf, displayName, lifeSpan, isLiving, fmtDate, search, contextLine, allPeople, founders, mainFounder, isNamed, descendants, childrenOf } from './data.js';
 import { relSentence, relWord, relToYou, relationPath } from './relate.js';
 import { branchColour } from './chart.js';
 import { getMe, openSuggest, datesLine, rememberPerson, descLine } from './person.js';
@@ -48,7 +48,7 @@ export function renderFocus(view, pid) {
     </div></div><div class="fam-connector"></div>` : ''}
     <div class="center-block">
       ${pcard(pid, 'center', { href: `#/person/${esc(pid)}` })}
-      ${unions.filter(u => spouseIn(u, pid)).map(u => `<span class="amp muted" title="${u.separated ? esc(t('separated')) : ''}">${u.separated ? '⚮' : '⚭'}</span>${pcard(spouseIn(u, pid), u.separated ? 'sep' : '')}`).join('')}
+      ${unions.filter(u => spouseIn(u, pid)).map(u => `<div class="spouse-unit"><span class="amp muted" title="${u.separated ? esc(t('separated')) : ''}">${u.separated ? '⚮' : '⚭'}</span>${pcard(spouseIn(u, pid), u.separated ? 'sep' : '')}</div>`).join('')}
     </div>
     ${descLine(pid)}
     <div class="focus-actions">
@@ -71,7 +71,7 @@ export function renderFocus(view, pid) {
 
 // ---------- Relationship finder ----------
 export function renderRelate(view, a, b) {
-  a = person(a) ? a : getMe() || '';
+  a = a === '-' ? '' : person(a) ? a : getMe() || ''; // "-" = cleared on purpose
   b = person(b) ? b : '';
   const picker = (id, key, which) => id
     ? `<div class="picked">${avatar(person(id), 'sm')}<div><div>${nameOf(person(id))}</div><div class="small muted">${esc(contextLine(id))}</div></div><button class="icon-btn" data-clear="${which}" aria-label="${t('close')}">${icon('close')}</button></div>`
@@ -90,11 +90,11 @@ export function renderRelate(view, a, b) {
       <button class="btn" data-swap ${a && b ? '' : 'disabled'}>⇄ ${t('relSwap')}</button>
       <label class="field"><span>${t('relPickB')}</span>${picker(b, 'relPickB', 'b')}</label>
     </div><div style="margin-top:1.2rem">${result}</div></div>`;
-  const go = (na, nb) => { location.hash = `#/relate/${na || ''}/${nb || ''}`; };
+  const go = (na, nb) => { location.hash = `#/relate/${na || '-'}/${nb || ''}`; };
   $$('[data-pick]', view).forEach(inp => attachSearch(inp, inp.nextElementSibling, p => inp.dataset.pick === 'a' ? go(p.id, b) : go(a, p.id), { searchFn: q => search(q), render: searchRow }));
   $$('[data-clear]', view).forEach(btn => btn.onclick = e => { e.preventDefault(); btn.dataset.clear === 'a' ? go('', b) : go(a, ''); });
   $('[data-swap]', view).onclick = () => go(b, a);
-  if (!a || !b) setTimeout(() => $('[data-pick]', view)?.focus(), 50);
+  if ((!a || !b) && matchMedia('(hover: hover)').matches) setTimeout(() => $('[data-pick]', view)?.focus(), 50);
 }
 
 
@@ -190,12 +190,13 @@ export function renderTimeline(view) {
 // ---------- Gallery ----------
 let galFilter = 'with';
 export function renderGallery(view, { isEditing, onAddPhoto } = {}) {
-  const everyone = allPeople().filter(isNamed);
-  const list = everyone.filter(p => galFilter === 'all' || (galFilter === 'with' ? p.photo : !p.photo)).sort((a, b) => displayName(a).localeCompare(displayName(b)));
+  const everyone = allPeople().filter(p => isNamed(p) || p.photo);
+  const label = p => isNamed(p) ? displayName(p) : contextLine(p.id) || t('unknown');
+  const list = everyone.filter(p => galFilter === 'all' || (galFilter === 'with' ? p.photo : !p.photo)).sort((a, b) => isNamed(b) - isNamed(a) || label(a).localeCompare(label(b)));
   view.innerHTML = `<div class="page"><div class="page-head"><h1>${t('galTitle')}</h1></div>
     <div class="filters">${[['with', 'galWithPhoto', everyone.filter(p => p.photo).length], ['without', 'galNoPhoto', everyone.filter(p => !p.photo).length], ['all', 'galAll', everyone.length]].map(([k, l, n]) =>
       `<button class="chip ${galFilter === k ? 'on' : ''}" data-g="${k}" aria-pressed="${galFilter === k}">${t(l)} (${n})</button>`).join('')}</div>
-    <div class="gallery">${list.map(p => `<a href="#/person/${esc(p.id)}" style="--branch:${branchColour(p.id)}"><div class="tile">${p.photo ? `<img ${srcAttr(p.photo)} alt="" loading="lazy">` : esc((p.given || '?')[0])}</div>${nameOf(p)}${p.nickname ? `<div class="small muted">“${esc(p.nickname)}”</div>` : ''}</a>`).join('')}</div></div>`;
+    <div class="gallery">${list.map(p => `<a href="#/person/${esc(p.id)}" style="--branch:${branchColour(p.id)}"><div class="tile">${p.photo ? `<img ${srcAttr(p.photo)} alt="" loading="lazy">` : esc(initials(p))}</div>${esc(label(p))}${p.nickname ? `<div class="small muted">“${esc(p.nickname)}”</div>` : ''}</a>`).join('')}</div></div>`;
   $$('[data-g]', view).forEach(b => b.onclick = () => { galFilter = b.dataset.g; renderGallery(view, { isEditing, onAddPhoto }); });
 }
 
@@ -239,6 +240,8 @@ export function renderExplore(view, sub) {
   try { localStorage.setItem('ft.explore', sub); } catch (e) {}
   view.innerHTML = `<nav class="subnav" aria-label="${esc(t('tabExplore'))}">${[['month', 'thisMonth', 'cake'], ['news', 'whatsNew', 'spark'], ['photos', 'tabGallery', 'photo'], ['timeline', 'tabTimeline', 'clock'], ['stats', 'tabStats', 'chart']]
     .map(([k, l, ic]) => `<a href="#/explore/${k}" ${k === sub ? 'aria-current="page"' : ''}>${icon(ic)}${t(l)}${k === 'news' && hasUnseenNews() ? '<i class="new-dot"></i>' : ''}</a>`).join('')}</nav><div class="explore-body"></div>`;
+  const nav = $('.subnav', view), cur = $('[aria-current]', nav);
+  nav.scrollLeft = cur.offsetLeft - (nav.clientWidth - cur.offsetWidth) / 2; // keep the chosen page in sight on phones
   const body = $('.explore-body', view);
   if (sub === 'month') renderMonth(body);
   if (sub === 'news') renderNews(body);

@@ -1,5 +1,5 @@
 // "What's new": each save records what changed (new babies, photos, stories…) in meta.news.
-import { store, person, displayName, fmtDate, contextLine } from './data.js';
+import { store, person, displayName, fmtDate, contextLine, isNamed } from './data.js';
 import { t } from './i18n.js';
 import { esc, icon, avatar, nameOf } from './ui.js';
 
@@ -16,7 +16,7 @@ export function recordNews(prev, next) {
   for (const p of Object.values(next.people)) {
     const o = P0[p.id];
     if (!o) {
-      if (!p.given && !p.surname) continue;
+      if (!isNamed(p)) continue;
       add(isNew(p.birth) ? 'born' : 'joined', p.id);
       continue;
     }
@@ -50,7 +50,8 @@ function line(i, plain) {
   return plain ? `${ICON[i.k]} ${text}` : text;
 }
 
-export const latestNews = () => store.tree.meta?.news?.[0]?.d || '';
+// date and number of items, so a second update on the same day counts as new too
+const latestNews = () => { const n = store.tree.meta?.news?.[0]; return n ? `${n.d}#${String(n.items.length).padStart(3, '0')}` : ''; };
 export function newsSeen() { try { return localStorage.getItem('ft.newsSeen') || ''; } catch (e) { return ''; } }
 export const hasUnseenNews = () => latestNews() > newsSeen();
 

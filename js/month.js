@@ -32,6 +32,16 @@ function eventsIn(m) {
   };
 }
 
+// The next few birthdays and remembrance days after month m, so a quiet month still shows something.
+function comingUp(m, limit = 5) {
+  const out = [];
+  for (let k = 1; k < 12 && out.length < limit; k++) {
+    const mm = (m + k - 1) % 12 + 1, { bdays, remember } = eventsIn(mm);
+    out.push(...[...bdays.map(p => ({ p, m: mm, d: p.birth.d, kind: 'b' })), ...remember.map(p => ({ p, m: mm, d: p.death.d, kind: 'r' }))].sort((a, b) => (a.d || 99) - (b.d || 99)));
+  }
+  return out.slice(0, limit);
+}
+
 const bdayText = p => t('waBday', { name: displayName(p), family: family() }) + '\n' + pageUrl(`#/person/${p.id}`);
 const rememberText = p => t('waRemember', { name: displayName(p), span: lifeSpan(p) || fmtDate(p.death) }) + '\n' + pageUrl(`#/person/${p.id}`);
 const waHref = text => `https://wa.me/?text=${encodeURIComponent(text)}`;
@@ -47,6 +57,7 @@ export function renderMonth(view) {
   const row = (p, d, kind) => `<li class="${isToday(d) ? 'today' : ''}">${avatar(p, 'sm')}
     <span class="grow"><a href="#/person/${esc(p.id)}">${nameOf(p)}</a>${relOf(p) ? ` <span class="rel-inline small">${esc(relOf(p))}</span>` : ''}<div class="small muted">${esc(d.d ? fmtDate({ d: d.d, m }) : t('dayUnknown'))}${when(d) ? ' · ' + esc(when(d)) : ''}${kind === 'r' && lifeSpan(p) ? ' · ' + esc(lifeSpan(p)) : ''}</div></span>
     <a class="btn sm" target="_blank" rel="noopener" href="${esc(waHref(kind === 'b' ? bdayText(p) : rememberText(p)))}">${icon('whatsapp')}${t(kind === 'b' ? 'sendWishes' : 'shareMemory')}</a></li>`;
+  const next = m === thisMonth ? comingUp(m) : [];
   const summary = [
     t('monthShare', { month: monthName(m), family: family() }),
     ...bdays.map(p => `🎂 ${p.birth.d ? fmtDate({ d: p.birth.d, m }) + ' – ' : ''}${displayName(p)}`),
@@ -70,6 +81,8 @@ export function renderMonth(view) {
       ${remember.length ? `<ul class="list-plain month-list">${remember.map(p => row(p, p.death, 'r')).join('')}</ul>` : `<p class="muted">${t('mNone')}</p>`}
     </section>
     <div class="row wrap">${bdays.length || remember.length ? `<a class="btn primary" target="_blank" rel="noopener" href="${esc(waHref(summary))}">${icon('whatsapp')}${t('shareMonth')}</a>` : ''}</div>
+    ${next.length ? `<section class="card-box"><h2>${t('comingUp')}</h2><ul class="list-plain month-list">${next.map(x => `<li>${avatar(x.p, 'sm')}
+      <span class="grow"><a href="#/person/${esc(x.p.id)}">${nameOf(x.p)}</a>${relOf(x.p) ? ` <span class="rel-inline small">${esc(relOf(x.p))}</span>` : ''}<div class="small muted">${x.kind === 'b' ? '🎂' : '🕊️'} ${esc(fmtDate({ d: x.d, m: x.m }))}</div></span></li>`).join('')}</ul></section>` : ''}
     <section class="card-box"><h2>${t('remindTitle')}</h2>
       ${canNotify
         ? `<label class="switch"><input type="checkbox" data-remind ${on ? 'checked' : ''}><span class="track"></span>${t('remindMe')}</label>

@@ -11,7 +11,7 @@
   --line-strong: #a7b8af;
   --text: #0f1f2c;
   --text-2: #465765;
-  --text-3: #7b8a94;
+  --text-3: #5b6a74;
   --accent: #006343;
   --accent-ink: #ffffff;
   --accent-soft: #d8ece3;
@@ -345,7 +345,8 @@ legend { font-weight: 600; font-size: .85rem; padding: 0 .3rem; }
   .topbar, .bottom-tabs, .edit-bar, .chart-toolbar, .zoom-ctl, .overlay, .menu, .toast, .focus-actions { display: none !important; }
   body { overflow: visible; height: auto; background: #fff; }
   .view { overflow: visible; }
-  .chart-wrap { position: static; height: 90vh; background: #fff; }
+  .chart-wrap { position: static; height: 95vh; background: #fff; }
+  .me-ask, .subnav { display: none !important; }
 }
 
 /* ---------- v2: compact header, 5 tabs, explore, settings ---------- */
@@ -560,6 +561,25 @@ html.big .small { font-size: .9rem; }
   .chart-toolbar > * { flex: none; }
   .chart-toolbar .btn .lbl { display: none; }
   .chart-toolbar .btn.sm { padding: .3em .5em; }
+}
+
+/* keyboard focus on tree cards */
+.node:focus { outline: none; }
+.node:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- Phones: bigger touch targets, nothing covering the zoom buttons ---------- */
+.spouse-unit { display: flex; align-items: center; gap: 1rem; }
+@media (max-width: 760px) {
+  .btn.sm, .chip { min-height: 38px; }
+  .chip { display: inline-flex; align-items: center; }
+  .tool-group .icon-btn { width: 38px; height: 38px; }
+  .tool-group select { min-height: 38px; }
+  .theme-btn { min-width: 38px; min-height: 38px; }
+  .me-ask { left: .75rem; right: 4.5rem; width: auto; transform: none; }
+  .legend, .fan-wrap .legend { max-width: calc(100% - 5.25rem); }
+  .center-block, .spouse-unit { gap: .4rem; }
+  .center-block > .pcard.center { margin: 0 calc(50% - 100px); } /* on its own line, partners below */
+  .spouse-unit { flex-direction: column; }
 }
 
 /* ---------- Photo cropper ---------- */

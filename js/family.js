@@ -1,7 +1,7 @@
 // "Add my family": relatives fill in missing people with a simple form; an editor adds them with one tap.
 import { person, unionsOf, spouseIn, displayName, fmtDate, contextLine } from './data.js';
 import { t } from './i18n.js';
-import { esc, icon, html, $, $$, toast, modal } from './ui.js';
+import { esc, icon, html, $, $$, toast, modal, validDates } from './ui.js';
 import { hasBackend, sendSuggestion } from './backend.js';
 
 const CFG = window.FT_CONFIG || {};
@@ -36,7 +36,7 @@ const row = (pid, n, preset = {}) => {
   return `<fieldset class="af-row" data-row="${n}">
     <legend>${t('afPerson', { n: n + 1 })}</legend>
     <div class="grid-2">
-      <label class="field"><span>${t('afRel', { name: displayName(person(pid)) })}</span>
+      <label class="field"><span>${esc(t('afRel', { name: displayName(person(pid)) }))}</span>
         <select name="rel">${RELS.map(r => `<option value="${r}" ${preset.rel === r ? 'selected' : ''}>${t('af_' + r)}</option>`).join('')}</select></label>
       <label class="field"><span>${t('sex')}</span>
         <select name="sex"><option value="">—</option>${[['M', 'male'], ['F', 'female']].map(([v, k]) => `<option value="${v}" ${preset.sex === v ? 'selected' : ''}>${t(k)}</option>`).join('')}</select></label>
@@ -64,7 +64,7 @@ export function openAddFamily(pid, { preset = {}, after, cancel } = {}) {
   const editing = !!hooks.isEditing?.();
   let n = 0;
   const body = html(`<form class="af">
-    <p class="small muted">${t(editing ? 'afIntroEd' : 'afIntro', { name: displayName(p) })}</p>
+    <p class="small muted">${esc(t(editing ? 'afIntroEd' : 'afIntro', { name: displayName(p) }))}</p>
     <div data-rows>${row(pid, n++, preset)}</div>
     <button type="button" class="btn sm" data-more>${icon('plus')}${t('afAnother')}</button>
     ${editing ? '' : `<div class="grid-2">
@@ -112,7 +112,7 @@ export function openAddFamily(pid, { preset = {}, after, cancel } = {}) {
     const field = k => $(`[name=${k}]`, body)?.value.trim() || '';
     return { add: { v: 1, pid, people }, name: field('name'), contact: field('contact') };
   };
-  const valid = d => { if (!d.add.people.length) { toast(t('afNeedName')); $('[name=given]', body).focus(); return false; } return true; };
+  const valid = d => { if (!d.add.people.length) { toast(t('afNeedName')); $('[name=given]', body).focus(); return false; } return validDates(body); };
   const about = `${displayName(p)}${contextLine(pid) ? ` (${contextLine(pid)})` : ''}`;
   const link = `${location.origin}${location.pathname}#/person/${pid}`;
 

@@ -21,11 +21,12 @@ export async function loadTree() {
 }
 
 // Pull the latest tree from the backend. Returns true when it changed.
-export async function syncRemote() {
+// wanted(): checked after the download, so a slow sync can't overwrite an edit started meanwhile.
+export async function syncRemote(wanted = () => true) {
   const { hasBackend, fetchRemoteTree } = await import('./backend.js');
   if (!hasBackend()) return false;
   const remote = await fetchRemoteTree();
-  if (!remote || rev(remote) <= rev(store.tree)) return false;
+  if (!remote || rev(remote) <= rev(store.tree) || !wanted()) return false;
   setTree(remote);
   cacheTree();
   return true;
@@ -103,19 +104,25 @@ export function isLiving(p) {
   if (p.birth?.y && p.birth.y < new Date().getFullYear() - 100) return false;
   return true;
 }
-export function displayName(p) {
-  if (!p) return t('unknown');
-  const n = [p.given, p.surname].filter(Boolean).join(' ').trim();
-  return n || t('unknown');
+// Stand-ins typed when the real name wasn't known ("First" for a first wife, ".", "?") don't count as names.
+const STAND_IN = /^(first|second|third|fourth|fifth|unknown|unnamed|no ?name|none|nil|n\/?a)$/i;
+const hasLetters = s => /\p{L}/u.test(s || '');
+export function nameParts(p) {
+  const surname = hasLetters(p?.surname) ? p.surname.trim() : '';
+  let given = hasLetters(p?.given) ? p.given.trim() : '';
+  if (!surname && STAND_IN.test(given)) given = '';
+  return { given, surname };
 }
-export function shortName(p) { return p?.given || p?.surname || t('unknown'); }
+export const fullName = p => { const n = nameParts(p); return [n.given, n.surname].filter(Boolean).join(' '); };
+export const displayName = p => fullName(p) || t('unknown');
+export function shortName(p) { const n = nameParts(p); return n.given || n.surname || t('unknown'); }
 export function initials(p) {
-  const n = [p?.given, p?.surname].filter(Boolean).join(' ').trim();
+  const n = fullName(p);
   if (!n) return '?';
   const parts = n.split(/\s+/);
   return (parts[0][0] + (parts[1]?.[0] || '')).toUpperCase();
 }
-export const isNamed = p => !!(p.given || p.surname);
+export const isNamed = p => !!fullName(p);
 
 const MONTHS = {
   en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
@@ -219,18 +226,63 @@ export function ancestorDepths(pid) {
 export function newId(prefix) { return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 
 // Search: accent-insensitive match on names and nicknames.
-const norm = s => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const GUN = { 'ɔ': 'o', 'ɛ': 'e', 'ɖ': 'd', 'ŋ': 'n' };
+const norm = s => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[ɔɛɖŋ]/g, c => GUN[c]);
+// How a name sounds, roughly: the same key for Sheyon / Seyon, Whesu / Wesu, Philip / Filip.
+const sound = s => norm(s).replace(/[^a-z]/g, '').replace(/ph/g, 'f').replace(/ck|c(?!h)|q/g, 'k').replace(/h/g, '').replace(/y$/, 'i').replace(/(.)\1+/g, '$1');
+// Number of letters to add, drop, change or swap to turn a into b.
+function edits(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] !== b[j - 1]));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+// How far a typed word is from a name (0 = sounds the same), or null if it isn't close.
+function wordGap(q, w) {
+  if (q.length < 2 || !w) return null;
+  if (w === q) return 0;
+  if (q.length < 3) return null;
+  if (w.startsWith(q)) return 0.5;
+  const g = edits(q, w);
+  return g <= (Math.min(q.length, w.length) >= 7 ? 2 : Math.min(q.length, w.length) >= 4 ? 1 : 0) ? g : null;
+}
+// Nobody matches as typed: people whose names are spelt nearly the same way.
+function searchClose(q, limit) {
+  const words = q.split(/\s+/).map(sound).filter(Boolean);
+  if (!words.length) return [];
+  const res = [];
+  for (const p of allPeople()) {
+    if (!isNamed(p)) continue;
+    const have = [fullName(p), p.nickname].filter(Boolean).join(' ').split(/\s+/).map(sound);
+    let score = 0;
+    for (const w of words) {
+      const gaps = have.map(x => wordGap(w, x)).filter(g => g != null);
+      if (!gaps.length) { score = null; break; }
+      score += Math.min(...gaps);
+    }
+    if (score != null) res.push({ p, score });
+  }
+  return res.sort((a, b) => a.score - b.score || displayName(a.p).localeCompare(displayName(b.p))).slice(0, limit).map(r => r.p);
+}
+// The result has .close = true when it holds near matches instead of exact ones.
 export function search(q, limit = 12) {
   const n = norm(q).trim();
   if (!n) return [];
-  const res = [];
+  const res = [], words = n.split(/\s+/);
   for (const p of allPeople()) {
-    const hay = norm([p.given, p.surname, p.nickname].filter(Boolean).join(' '));
+    const hay = norm([fullName(p), p.nickname].filter(Boolean).join(' '));
     if (!hay) continue;
     const i = hay.indexOf(n);
-    if (i < 0) continue;
+    if (i < 0) { // the same words in another order
+      if (words.length > 1 && words.every(w => (' ' + hay).includes(' ' + w))) res.push({ p, score: 3 + hay.length / 100 });
+      continue;
+    }
     res.push({ p, score: (i === 0 ? 0 : hay.includes(' ' + n) ? 1 : 2) + hay.length / 100 });
   }
+  if (!res.length) return Object.assign(searchClose(n, 6), { close: true });
   return res.sort((a, b) => a.score - b.score).slice(0, limit).map(r => r.p);
 }
 

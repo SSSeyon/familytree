@@ -1,7 +1,7 @@
 // Built-in editor: edit people & links, upload photos/voice notes, save to Firebase.
-import { store, person, union, parentsOf, unionsOf, spouseIn, kidsOf, displayName, isLiving, newId, changed, setTree, search, contextLine, allPeople, isNamed, childrenOf, parentIds, cacheTree } from './data.js';
+import { store, person, union, parentsOf, unionsOf, spouseIn, kidsOf, displayName, isLiving, newId, changed, setTree, search, contextLine, allPeople, isNamed, childrenOf, parentIds, cacheTree, reindex, descendants } from './data.js';
 import { t } from './i18n.js';
-import { esc, icon, avatar, html, $, $$, toast, modal, confirmBox, attachSearch, download, nameOf, srcAttr } from './ui.js';
+import { esc, icon, avatar, html, $, $$, toast, modal, confirmBox, attachSearch, download, nameOf, srcAttr, validDates } from './ui.js';
 import { getMe, setMe, closePerson, openPerson } from './person.js';
 import { searchRow } from './views.js';
 import { renderChecks } from './check.js';
@@ -11,7 +11,7 @@ import { recordNews } from './news.js';
 import { hasBackend, fetchRemoteTree, saveTree, uploadMedia, resolveMedia, signIn, signOut, isSignedIn, checkSignIn, listSuggestions, deleteSuggestion } from './backend.js';
 
 const CFG = window.FT_CONFIG || {};
-const ED = { on: false, dirty: 0, baseRev: 0, uploads: new Map() };
+const ED = { on: false, dirty: 0, baseRev: 0 };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export const isEditing = () => ED.on;
@@ -19,8 +19,7 @@ export const isEditing = () => ED.on;
 // ---------- draft ----------
 function saveDraft() {
   try {
-    const uploads = [...ED.uploads].filter(([, u]) => u.dataUrl.length < 1.5e6).map(([path, u]) => ({ path, dataUrl: u.dataUrl }));
-    localStorage.setItem('ft.draft', JSON.stringify({ tree: store.tree, uploads, dirty: ED.dirty, baseRev: ED.baseRev }));
+    localStorage.setItem('ft.draft', JSON.stringify({ tree: store.tree, dirty: ED.dirty, baseRev: ED.baseRev }));
   } catch (e) { toast('Draft too large to keep in this browser — save soon.'); }
 }
 function clearDraft() { try { localStorage.removeItem('ft.draft'); } catch (e) {} }
@@ -48,9 +47,9 @@ export async function enterEditor(rerender) {
   ED.base = JSON.parse(JSON.stringify(store.tree)); // what "What's new" compares against
   try { localStorage.setItem('ft.editing', '1'); } catch (e) {}
   const draft = readDraft();
-  if (draft?.dirty && await confirmBox(t('draftFound'), t('restore'))) {
+  // only an explicit "Discard" throws unsaved work away; closing the box keeps it
+  if (draft?.dirty && await confirmBox(t('draftFound'), t('restore'), t('discard')) !== false) {
     setTree(draft.tree); ED.dirty = draft.dirty; ED.baseRev = draft.baseRev ?? ED.baseRev;
-    (draft.uploads || []).forEach(u => ED.uploads.set(u.path, { dataUrl: u.dataUrl }));
   } else if (draft) clearDraft();
   updateBar(); changed();
 }
@@ -88,15 +87,15 @@ export function updateBar() {
   bar.onclick = async e => {
     const a = e.target.closest('[data-e]')?.dataset.e;
     if (a === 'save') saveAll();
-    if (a === 'discard' && await confirmBox(t('edDiscard') + '?', t('edDiscard'))) { clearDraft(); ED.dirty = 0; ED.uploads.clear(); location.reload(); }
+    if (a === 'discard' && await confirmBox(t('edDiscard') + '?', t('edDiscard'))) { clearDraft(); ED.dirty = 0; location.reload(); }
     if (a === 'hide') hideEditor();
     if (a === 'new') editPerson(createPerson({}), { fresh: true });
   };
 }
 
-// Remove data that must not be published.
-function sanitized(tree) {
-  const out = JSON.parse(JSON.stringify(tree));
+// Remove data that must not be published. clean() changes the tree it is given; sanitized() works on a copy.
+const sanitized = tree => clean(JSON.parse(JSON.stringify(tree)));
+function clean(out) {
   for (const p of Object.values(out.people)) {
     if (!CFG.privacy?.keepLivingBirthYears && p.birth?.y && isLiving(p)) { delete p.birth.y; if (!p.birth.m && !p.birth.d) delete p.birth; }
     for (const k of Object.keys(p)) if (p[k] === '' || p[k] == null || (Array.isArray(p[k]) && !p[k].length)) delete p[k];
@@ -108,26 +107,29 @@ async function saveAll() {
   const btn = $('[data-e="save"]', $('#edit-bar'));
   if (btn) { btn.disabled = true; btn.textContent = t('edSaving'); }
   try {
-    // 1. uploads (photos, voice notes) → Firestore "media"
-    const done = new Map();
-    for (const [, u] of ED.uploads) done.set(u.dataUrl, await uploadMedia(u.dataUrl));
+    // 1. new photos and voice notes used in the tree (still data: URLs) → Firestore "media"
     for (const p of Object.values(store.P)) {
-      if (done.has(p.photo)) p.photo = done.get(p.photo);
-      (p.media || []).forEach(m => { if (done.has(m.src)) m.src = done.get(m.src); });
+      for (const [o, k] of [[p, 'photo'], ...(p.media || []).map(m => [m, 'src'])]) {
+        const v = o[k];
+        if (!v?.startsWith('data:')) continue;
+        const saved = await uploadMedia(v);
+        if (o[k] === v) o[k] = saved; // unless it was changed again meanwhile
+      }
     }
-    ED.uploads.clear();
     // 2. the tree itself
     recordNews(ED.base, store.tree);
-    const clean = sanitized(store.tree);
-    let r = await saveTree(clean, ED.baseRev);
+    const out = sanitized(store.tree), before = ED.dirty;
+    let r = await saveTree(out, ED.baseRev);
     if (r.conflict) {
       if (!(await confirmBox(t('conflict'), t('save')))) throw new Error('cancelled');
-      r = await saveTree(clean, ED.baseRev, true);
+      r = await saveTree(out, ED.baseRev, true);
     }
-    clean.meta = { ...(clean.meta || {}), rev: r.rev, updated: r.updated };
-    setTree(clean); cacheTree();
-    ED.baseRev = r.rev; ED.dirty = 0; clearDraft();
-    ED.base = JSON.parse(JSON.stringify(clean));
+    // keep the same tree object: a form may be open on it, or more may have been changed while saving
+    clean(store.tree);
+    Object.assign(store.tree.meta || (store.tree.meta = {}), { rev: r.rev, updated: r.updated });
+    ED.baseRev = r.rev; ED.dirty -= before;
+    ED.base = out;
+    if (ED.dirty) saveDraft(); else { clearDraft(); cacheTree(); }
     toast(t('edSavedOk'), 4000);
   } catch (e) {
     const out = e.message === 'signed-out' || e.message === 'not-allowed';
@@ -192,11 +194,23 @@ function setParent(childId, parentId) {
   let u = c.parents && union(c.parents);
   if (!u) { const uid = createUnion(); u = store.U[uid]; c.parents = uid; c.order = 0; }
   const role = roleFor(parentId, u);
-  if (!role) { toast('Both parents are already set.'); return false; }
+  if (!role) { toast(t('edBothParents')); return false; }
+  // the two parents are already a couple in the tree: move the children to that couple
+  const other = role === 'husband' ? u.wife : u.husband;
+  const couple = other && unionsOf(other).find(x => x !== u && spouseIn(x, other) === parentId);
+  if (couple) {
+    const kids = [...new Set([...kidsOf(u.id), childId])];
+    for (const k of kids) { person(k).order = nextOrder(couple.id); person(k).parents = couple.id; reindex(); }
+    if (!u.marriage && !u.place && !u.separated) delete store.U[u.id];
+    return true;
+  }
   u[role] = parentId; u[role === 'husband' ? 'hOrder' : 'wOrder'] = unionsOf(parentId).length;
   return true;
 }
+const nextOrder = uid => Math.max(-1, ...kidsOf(uid).map(k => person(k).order ?? 0)) + 1;
 function marry(a, b) {
+  const already = unionsOf(a).find(u => spouseIn(u, a) === b);
+  if (already) return already.id;
   const pa = person(a), pb = person(b);
   const [h, w] = pa.sex === 'F' || pb.sex === 'M' ? [b, a] : [a, b];
   return createUnion(h, w);
@@ -237,9 +251,9 @@ const blobToDataUrl = b => new Promise(r => { const fr = new FileReader(); fr.on
 
 // ---------- person form ----------
 const dateInputs = (prefix, d = {}) => `<div class="grid-3">
-  <input type="number" name="${prefix}d" min="1" max="31" placeholder="${t('day')}" value="${d?.d || ''}" aria-label="${t('day')}">
+  <input type="number" name="${prefix}d" min="1" max="31" placeholder="${t('day')}" value="${esc(d?.d || '')}" aria-label="${t('day')}">
   <select name="${prefix}m" aria-label="${t('month')}"><option value="">${t('month')}</option>${MONTHS.map((m, i) => `<option value="${i + 1}" ${d?.m === i + 1 ? 'selected' : ''}>${m}</option>`).join('')}</select>
-  <input type="number" name="${prefix}y" min="1000" max="2100" placeholder="${t('year')}" value="${d?.y || ''}" aria-label="${t('year')}">
+  <input type="number" name="${prefix}y" min="1000" max="2100" placeholder="${t('year')}" value="${esc(d?.y || '')}" aria-label="${t('year')}">
 </div>`;
 function readDate(fd, prefix) {
   const d = {};
@@ -254,7 +268,8 @@ export function editPerson(pid, { fresh = false } = {}) {
   if (!p) return;
   closePerson();
   const unions = unionsOf(pid);
-  const media = [...(p.media || [])];
+  const media = (p.media || []).map(m => ({ ...m }));
+  const place = p.parents ? Math.max(0, kidsOf(p.parents).indexOf(pid)) : 0; // among brothers and sisters
   let photo = p.photo || '';
   let recorder = null;
   let dirty = fresh;
@@ -302,7 +317,7 @@ export function editPerson(pid, { fresh = false } = {}) {
         <div class="picker" style="flex:1 1 200px"><input type="search" data-link-search placeholder="${esc(t('searchPh'))}"><ul class="search-results" hidden></ul></div>
         <select data-link-role style="width:auto"><option value="spouse">${t('asSpouse')}</option><option value="child">${t('asChild')}</option><option value="parent">${t('asParent')}</option></select>
       </div>
-      ${p.parents ? `<div class="grid-2"><label class="field"><span>${t('order')}</span><input type="number" name="order" min="1" value="${(p.order ?? 0) + 1}"></label></div>` : ''}`)}
+      ${p.parents ? `<div class="grid-2"><label class="field"><span>${t('order')}</span><input type="number" name="order" min="1" value="${place + 1}"></label></div>` : ''}`)}
 
     ${sec('more', t('edMore'), hasMore, `
       <div class="grid-2">
@@ -328,7 +343,7 @@ export function editPerson(pid, { fresh = false } = {}) {
   </form>`);
 
   const foot = html(`<div style="display:contents"><button type="button" class="btn" data-close>${t('cancel')}</button><button type="button" class="btn primary" data-apply>${icon('check')}${t('done')}</button></div>`);
-  let closing = false, kept = false;
+  let closing = false, kept = false, open = true;
   const m = modal({
     title: isNamed(p) ? displayName(p) : t('edNewPerson'), body, foot, wide: true, sticky: true,
     // don't lose typing to a stray tap or Escape
@@ -336,7 +351,11 @@ export function editPerson(pid, { fresh = false } = {}) {
       if (!dirty || closing) return true;
       return confirmBox(t('discardEdits'), t('discard'));
     },
-    onClose: () => { if (fresh && !kept) delete store.P[pid]; },
+    onClose: () => {
+      open = false;
+      if (recorder) recorder.stop(); // turn the microphone off
+      if (fresh && !kept) delete store.P[pid];
+    },
   });
   const finish = () => { closing = true; kept = true; m.close(); };
   body.addEventListener('input', () => { dirty = true; });
@@ -364,10 +383,16 @@ export function editPerson(pid, { fresh = false } = {}) {
     b ? (p.birth = b) : delete p.birth;
     d ? (p.death = d) : delete p.death;
     fd.get('deceased') ? (p.deceased = true) : delete p.deceased;
-    if (p.parents && fd.get('order')) p.order = Math.max(0, +fd.get('order') - 1);
+    // birth order: move this child to the chosen place and renumber the others
+    if (p.parents && fd.get('order') && +fd.get('order') !== place + 1) {
+      const sibs = kidsOf(p.parents).filter(k => k !== pid);
+      sibs.splice(Math.max(0, +fd.get('order') - 1), 0, pid);
+      sibs.forEach((k, i) => { person(k).order = i; });
+    }
     photo ? (p.photo = photo) : delete p.photo;
     p.media = media.filter(x => x.src);
     for (const u of unionsOf(pid)) {
+      if (!fd.has('mp_' + u.id)) continue; // not on this form
       const md = readDate(fd, 'm_' + u.id + '_');
       md ? (u.marriage = md) : delete u.marriage;
       const pl = s('mp_' + u.id); pl ? (u.place = pl) : delete u.place;
@@ -379,7 +404,11 @@ export function editPerson(pid, { fresh = false } = {}) {
   const save = () => { apply(); finish(); if (dirty || fresh) commit(); };
   const reopen = id => { save(); editPerson(id); };
 
-  $('[data-apply]', m.el).onclick = () => { save(); openPerson(pid); };
+  const ready = () => {
+    if (fresh && !body.given.value.trim() && !body.surname.value.trim()) { toast(t('afNeedName')); body.given.focus(); return false; }
+    return validDates(body);
+  };
+  $('[data-apply]', m.el).onclick = () => { if (ready()) { save(); openPerson(pid); } };
   $('[data-del]', m.el)?.addEventListener('click', async () => {
     if (!(await confirmBox(t('confirmDelete', { name: displayName(p) }), t('delete')))) return;
     deletePerson(pid); finish(); commit();
@@ -387,7 +416,6 @@ export function editPerson(pid, { fresh = false } = {}) {
   const setPhoto = dataUrl => {
     if (!dataUrl) return;
     photo = dataUrl;
-    ED.uploads.set(`photos/${pid}.jpg`, { dataUrl: photo });
     $('[data-photo]', body).innerHTML = avatar({ ...p, photo }, 'lg');
     dirty = true;
   };
@@ -405,8 +433,6 @@ export function editPerson(pid, { fresh = false } = {}) {
     if (!isImg && f.size > 20e6) { toast('File too large (max 20 MB).'); return; }
     const dataUrl = isImg ? await cropImage(f, { max: 1400 }) : await blobToDataUrl(f);
     if (!dataUrl) return;
-    const ext = isImg ? 'jpg' : (f.name.split('.').pop() || 'mp3').toLowerCase();
-    ED.uploads.set(`media/${pid}-${Date.now().toString(36)}.${ext}`, { dataUrl });
     media.push({ type: isImg ? 'image' : 'audio', src: dataUrl, caption: f.name.replace(/\.[^.]+$/, '') });
     dirty = true; drawMedia();
   };
@@ -420,10 +446,9 @@ export function editPerson(pid, { fresh = false } = {}) {
       recorder.ondataavailable = ev => chunks.push(ev.data);
       recorder.onstop = async () => {
         stream.getTracks().forEach(tr => tr.stop());
+        if (!open) return;
         const blob = new Blob(chunks, { type: recorder.mimeType });
-        const ext = recorder.mimeType.includes('mp4') ? 'm4a' : recorder.mimeType.includes('ogg') ? 'ogg' : 'webm';
         const dataUrl = await blobToDataUrl(blob);
-        ED.uploads.set(`media/${pid}-${Date.now().toString(36)}.${ext}`, { dataUrl });
         media.push({ type: 'audio', src: dataUrl, caption: new Date().toLocaleDateString() });
         dirty = true; recorder = null; btn.innerHTML = `${icon('mic')}${t('recordVoice')}`; drawMedia();
       };
@@ -442,7 +467,7 @@ export function editPerson(pid, { fresh = false } = {}) {
     if (un) { apply(); removeMarriage(un.dataset.unmarry); dirty = true; reopen(pid); return; }
     if (e.target.closest('[data-unparent]')) { apply(); delete p.parents; delete p.order; dirty = true; reopen(pid); return; }
     const add = e.target.closest('[data-add]')?.dataset.add;
-    if (!add) return;
+    if (!add || !ready()) return;
     // name the new relative first (no blank people), then come back to this form
     const preset = {
       father: { rel: 'parent', sex: 'M' }, mother: { rel: 'parent', sex: 'F' }, child: { rel: 'child' }, sibling: { rel: 'sibling' },
@@ -453,11 +478,14 @@ export function editPerson(pid, { fresh = false } = {}) {
   });
   attachSearch($('[data-link-search]', body), $('[data-link-search]', body).nextElementSibling, async other => {
     if (other.id === pid) return;
-    apply();
     const role = $('[data-link-role]', body).value;
+    if (role === 'parent' ? descendants(pid).has(other.id) : role === 'child' && descendants(other.id).has(pid)) { toast(t('edLoop'), 4500); return; }
+    if (role === 'child' && parentIds(other.id).length && !parentIds(other.id).includes(pid)
+      && !(await confirmBox(t('edReplaceParents', { name: displayName(other) }), t('replace')))) return;
     if (role === 'spouse') marry(pid, other.id);
     if (role === 'parent' && !setParent(pid, other.id)) return;
-    if (role === 'child') { const uid = await chooseUnion(pid); if (!uid) return; other.parents = uid; other.order = kidsOf(uid).length; }
+    if (role === 'child') { const uid = await chooseUnion(pid); if (!uid) return; reindex(); if (other.parents !== uid) { other.order = nextOrder(uid); other.parents = uid; } }
+    dirty = true; reindex();
     reopen(pid);
   }, { searchFn: q => search(q), render: searchRow });
 }
@@ -506,6 +534,23 @@ export function addRelatives(add) {
 }
 
 // Creates the people described by an "Add my family" form. Returns their new ids.
+// Suggestions come from the public form, so keep only the expected fields and sensible values.
+function cleanAddition(a) {
+  const text = v => typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  const num = (v, lo, hi) => Number.isInteger(+v) && +v >= lo && +v <= hi ? +v : undefined;
+  const date = o => {
+    const d = { d: num(o?.d, 1, 31), m: num(o?.m, 1, 12), y: num(o?.y, 1000, new Date().getFullYear()) };
+    for (const k of Object.keys(d)) if (d[k] === undefined) delete d[k];
+    return Object.keys(d).length ? d : undefined;
+  };
+  if (typeof a?.pid !== 'string' || !person(a.pid) || !Array.isArray(a.people)) return null;
+  const people = a.people.slice(0, 30).filter(e => e && ['spouse', 'parent', 'sibling', 'child'].includes(e.rel)).map(e => ({
+    rel: e.rel, given: text(e.given), surname: text(e.surname), sex: ['M', 'F'].includes(e.sex) ? e.sex : 'U',
+    birth: date(e.birth), dead: !!e.dead, death: date(e.death), union: text(e.union), otherName: text(e.otherName),
+  })).filter(e => e.given || e.surname);
+  return people.length ? { pid: a.pid, people } : null;
+}
+
 function applyAddition(add) {
   const base = person(add.pid);
   if (!base) return [];
@@ -520,16 +565,20 @@ function applyAddition(add) {
     else if (e.rel === 'parent') { if (!setParent(base.id, id)) { deletePerson(id); made.pop(); } }
     else if (e.rel === 'sibling') {
       if (!base.parents) { base.parents = createUnion(); base.order = 0; }
-      person(id).parents = base.parents; person(id).order = kidsOf(base.parents).length;
+      reindex(); person(id).order = nextOrder(base.parents); person(id).parents = base.parents;
     } else { // child
       let uid = e.union && unionsOf(base.id).some(u => u.id === e.union) ? e.union : null;
       if (!uid && e.otherName) {
+        // the same name again (two children in one form, or already a spouse here): the same person
+        const same = s => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+        uid = unionsOf(base.id).find(u => spouseIn(u, base.id) && same(displayName(person(spouseIn(u, base.id)))) === same(e.otherName))?.id;
         const [g, ...rest] = e.otherName.trim().split(/\s+/);
-        uid = marry(base.id, createPerson({ given: g, surname: rest.join(' '), sex: base.sex === 'M' ? 'F' : base.sex === 'F' ? 'M' : 'U' }));
+        if (!uid) uid = marry(base.id, createPerson({ given: g, surname: rest.join(' '), sex: base.sex === 'M' ? 'F' : base.sex === 'F' ? 'M' : 'U' }));
       }
       if (!uid) uid = unionsOf(base.id).find(u => !spouseIn(u, base.id))?.id || createUnion(base.sex === 'F' ? null : base.id, base.sex === 'F' ? base.id : null);
-      person(id).parents = uid; person(id).order = kidsOf(uid).length;
+      reindex(); person(id).order = nextOrder(uid); person(id).parents = uid;
     }
+    reindex(); // so the next person in the form sees this one
   }
   return made;
 }
@@ -550,7 +599,7 @@ async function loadSuggestions(box) {
     if (!list.length) { box.textContent = t('noSuggestions'); return; }
     box.classList.remove('muted');
     const adds = new Map();
-    for (const s of list) { try { const a = s.add && JSON.parse(s.add); if (a?.people?.length && person(a.pid)) adds.set(s.id, a); } catch (e) {} }
+    for (const s of list) { try { const a = s.add && cleanAddition(JSON.parse(s.add)); if (a) adds.set(s.id, a); } catch (e) {} }
     box.innerHTML = list.map(s => `<div class="sugg">
       <div><strong>${esc(s.person || '')}</strong> · <span class="muted">${esc(s.type || '')} · ${esc((s.created || '').slice(0, 10))}</span></div>
       <div style="white-space:pre-wrap">${esc(adds.has(s.id) ? describeAddition(adds.get(s.id)) : s.message || '')}</div>

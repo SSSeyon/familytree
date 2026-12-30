@@ -135,7 +135,7 @@ export function renderSettings(view, rerender) {
     if (a === 'clear-me') setMe(null);
     if (a === 'install' && deferredPrompt) { deferredPrompt.prompt(); await deferredPrompt.userChoice; deferredPrompt = null; $('[data-install]', view).innerHTML = installBlock(); }
     if (a === 'png') { location.hash = '#/chart'; setTimeout(exportPng, 500); }
-    if (a === 'print') { location.hash = '#/chart'; setTimeout(() => window.print(), 600); }
+    if (a === 'print') { location.hash = '#/chart'; setTimeout(() => window.print(), 1500); /* time for photos to load */ }
     if (a === 'ged') downloadGedcom();
     if (a === 'suggest') openSuggest(null);
     if (a === 'editor') enterEditor(rerender);

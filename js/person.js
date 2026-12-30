@@ -1,5 +1,5 @@
 // Person drawer, "This is me", sharing and "Suggest a change".
-import { store, person, parentsOf, unionsOf, spouseIn, kidsOf, siblingsOf, displayName, isLiving, fmtDate, contextLine, descendantStats } from './data.js';
+import { store, isNamed, person, parentsOf, unionsOf, spouseIn, kidsOf, siblingsOf, displayName, isLiving, fmtDate, contextLine, descendantStats } from './data.js';
 import { openAddFamily } from './family.js';
 import { relToYou } from './relate.js';
 import { t } from './i18n.js';
@@ -57,9 +57,13 @@ export function descLine(pid) {
   return gens >= 2 ? `<div class="desc-line small">${esc(t('descStats', { n: count, g: gens }))}</div>` : '';
 }
 
+let shown = null; // { pid, onKey } while a card is open
+export const openPersonId = () => shown?.pid || null;
+
 export function openPerson(pid) {
   const p = person(pid);
   if (!p) return;
+  closePerson();
   rememberPerson(pid);
   const me = getMe();
   const rel = me && me !== pid ? relToYou(me, pid) : null;
@@ -104,7 +108,7 @@ export function openPerson(pid) {
         ${p.nickname ? `<div class="nick">“${esc(p.nickname)}”</div>` : ''}
         ${p.meaning ? `<div class="meaning small"><span class="muted">${t('nameMeaning')}:</span> ${esc(p.meaning)}</div>` : ''}
         <div class="dates small">${esc(datesLine(p))}</div>
-        ${!p.given && !p.surname ? `<div class="small muted">${esc(contextLine(pid))}</div>` : ''}
+        ${!isNamed(p) ? `<div class="small muted">${esc(contextLine(pid))}</div>` : ''}
         ${rel ? `<div class="rel-me">${esc(rel)}</div>` : ''}
         ${descLine(pid)}
       </div>
@@ -130,13 +134,19 @@ export function openPerson(pid) {
     </div></aside>`);
   ov.append(drawer);
   ov.hidden = false;
-  const close = () => { ov.hidden = true; ov.innerHTML = ''; document.removeEventListener('keydown', onKey); };
+  // back to the page underneath, address included, so the same person can be opened again
+  const close = () => {
+    closePerson();
+    const to = hooks.under?.();
+    if (to && location.hash.startsWith('#/person/')) history.replaceState(history.state, '', to);
+  };
   const onKey = e => { if (e.key === 'Escape' && !document.querySelector('.modal-back')) close(); };
   document.addEventListener('keydown', onKey);
+  shown = { pid, onKey };
   ov.onclick = e => {
     if (e.target === ov) return close();
     const a = e.target.closest('[data-a]')?.dataset.a;
-    if (e.target.closest('a[href]')) { close(); return; }
+    if (e.target.closest('a[href^="#"]')) { closePerson(); return; }
     if (a === 'close') close();
     if (a === 'share') sharePerson(pid);
     if (a === 'edit') { close(); hooks.edit?.(pid); }
@@ -153,7 +163,11 @@ export function openPerson(pid) {
   $('[data-a="close"]', drawer).focus();
 }
 
-export function closePerson() { const ov = $('#overlay'); ov.hidden = true; ov.innerHTML = ''; }
+export function closePerson() {
+  if (shown) document.removeEventListener('keydown', shown.onKey);
+  shown = null;
+  const ov = $('#overlay'); ov.hidden = true; ov.innerHTML = '';
+}
 
 // ---------- suggest ----------
 export function openSuggest(pid) {

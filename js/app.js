@@ -6,7 +6,7 @@ import { renderChart, redrawChart } from './chart.js';
 import { renderFan } from './fan.js';
 import { hasUnseenNews } from './news.js';
 import { renderFocus, renderRelate, renderExplore, searchRow } from './views.js';
-import { openPerson, closePerson, setPersonHooks, getMe, lastPerson, rememberPerson } from './person.js';
+import { openPerson, openPersonId, closePerson, setPersonHooks, getMe, lastPerson, rememberPerson } from './person.js';
 import { isEditing, enterEditor, editPerson, renderEditorPage, wantsEditor, updateBar, addRelatives } from './editor.js';
 import { setFamilyHooks } from './family.js';
 import { renderSettings, applyTheme, applyTextSize, isDark, toggleTheme } from './settings.js';
@@ -19,6 +19,7 @@ const TABS = [
   ['explore', 'tabExplore', 'compass'], ['settings', 'tabSettings', 'settings'],
 ];
 let current = { name: null };
+let under = null; // address of the page showing beneath a person's card
 
 // ---------- routing ----------
 function parse() {
@@ -26,15 +27,26 @@ function parse() {
   return { name: name || 'chart', args };
 }
 
+// The data changed: redraw the page, and the person's card if one is open on top of it.
+function refresh() {
+  const open = openPersonId(), hash = location.hash, y = view.scrollTop;
+  const card = under && open && person(open) && hash.startsWith('#/person/');
+  if (card) history.replaceState(history.state, '', under);
+  route();
+  if (card) history.replaceState(history.state, '', hash);
+  view.scrollTop = y;
+  if (open && person(open)) openPerson(open);
+}
+
 function route() {
   const r = parse();
   const prev = current.name;
-  if (r.name !== 'person') closePerson();
+  if (r.name !== 'person') { closePerson(); under = location.hash || '#/chart'; }
   switch (r.name) {
     case 'person': {
       const pid = r.args[0];
       if (!person(pid)) { location.hash = '#/chart'; return; }
-      if (!prev || prev === 'editor' || prev === 'settings') { show('focus'); renderFocus(view, pid); }
+      if (!prev || prev === 'editor' || prev === 'settings') { show('focus'); renderFocus(view, pid); under = `#/focus/${pid}`; }
       openPerson(pid);
       return; // keep the view underneath
     }
@@ -111,6 +123,15 @@ function hydrateMedia(root) {
   });
 }
 
+// A shared link to someone added since the bundled copy: get the latest tree before opening it.
+async function syncForLink() {
+  const { name, args } = parse();
+  if (!['person', 'focus', 'fan', 'branch', 'chart', 'relate'].includes(name) || args.every(a => !a || a === '-' || person(a))) return;
+  view.innerHTML = `<div class="empty">${t('loading')}</div>`;
+  await Promise.race([sync(), new Promise(r => setTimeout(r, 8000))]);
+  if (name === 'person' && !person(args[0])) toast(t('noResults'));
+}
+
 function wire() {
   attachSearch($('#search'), $('#search-results'), p => {
     rememberPerson(p.id);
@@ -123,20 +144,23 @@ function wire() {
   }, { searchFn: q => search(q), render: searchRow });
   $('#me-btn').onclick = () => { const me = getMe(); location.hash = me ? `#/person/${me}` : '#/settings'; };
   window.addEventListener('hashchange', route);
-  window.addEventListener('ft:me', () => { drawShell(); if (current.name !== 'chart') route(); else redrawChart(); });
+  window.addEventListener('ft:me', () => { drawShell(); if (current.name !== 'chart') refresh(); else redrawChart(); });
   window.addEventListener('ft:lang', () => { drawShell(); updateBar(); route(); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { applyTheme(); drawThemeBtn(); });
   $('#theme-btn').onclick = () => { toggleTheme(); drawThemeBtn(); if (current.name === 'settings') route(); };
   window.addEventListener('ft:theme', drawThemeBtn);
   new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && hydrateMedia(n.parentNode || n)))).observe(document.body, { childList: true, subtree: true });
-  onChange(() => { drawShell(); route(); });
-  setPersonHooks({ isEditing, edit: editPerson });
+  onChange(() => { drawShell(); refresh(); });
+  // turning the phone round: the fan chart is laid out for the width of the screen
+  let width = innerWidth;
+  window.addEventListener('resize', () => { if (innerWidth === width) return; width = innerWidth; if (location.hash.startsWith('#/fan/') && !openPersonId()) route(); });
+  setPersonHooks({ isEditing, edit: editPerson, under: () => under });
   setFamilyHooks({ isEditing, apply: addRelatives, open: openPerson });
 }
 
 async function sync() {
   if (isEditing()) return;
-  try { if (await syncRemote()) { changed(); toast(t('updated')); } }
+  try { if (await syncRemote(() => !isEditing())) { changed(); toast(t('updated')); } }
   catch (e) { if (!navigator.onLine) toast(t('offline')); }
 }
 
@@ -149,6 +173,7 @@ async function init() {
   drawShell();
   // new visitors start on the tree; returning visitors pick up where they left off
   if (!location.hash) { let h = null; try { h = localStorage.getItem('ft.hash'); } catch (e) {} if (h) history.replaceState(null, '', h); }
+  await syncForLink();
   route();
   if (wantsEditor()) enterEditor(route);
   sync();

@@ -1,5 +1,5 @@
 // Relationship calculator: "B is A's second cousin once removed".
-import { store, ancestorDepths, parentsOf, unionsOf, spouseIn, spousesOf, parentIds, childrenOf } from './data.js';
+import { store, nameParts, ancestorDepths, parentsOf, unionsOf, spouseIn, spousesOf, parentIds, childrenOf } from './data.js';
 import { t, lang } from './i18n.js';
 
 // Closest common ancestor between a and b → {up, down} generations.
@@ -102,6 +102,7 @@ function chainUp(from, ancestor) {
 }
 
 // ---------- wording ----------
+const first = pid => nameParts(store.P[pid]).given;
 const g = (sex, m, f, n) => (sex === 'M' ? m : sex === 'F' ? f : n);
 const ORD = ['', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
 const TIMES = ['', 'once', 'twice', 'three times', 'four times', 'five times'];
@@ -160,7 +161,7 @@ function yoRel(rel, sexB, a, b) {
   if (rel.k === 'parentInLaw' || rel.k === 'childInLaw' || rel.k === 'siblingInLaw') return `àna (${enRel(rel, sexB)})`;
   if (rel.k === 'stepchild') return 'ọmọ ọkọ/ìyàwó';
   if (rel.k === 'stepparent') return g(sexB, 'ọkọ ìyá', 'ìyàwó bàbá', 'ẹnìkejì òbí');
-  return `ẹbí (${enRel(rel, sexB, store.P[rel.spouse]?.given || '')})`;
+  return `ẹbí (${enRel(rel, sexB, first(rel.spouse))})`;
 }
 
 function olderThan(x, y) {
@@ -179,7 +180,7 @@ function gunRel(rel, sexB, a, b) {
     if (down === 0) return up === 1 ? g(sexB, 'baba', 'iya', 'mẹjitọ') : g(sexB, 'tọgbo', 'nọgbo', 'mẹjitọ mẹho') + (up > 2 ? ` (whẹndo ${up})` : '');
     if (up === 1 && down === 1) { const older = olderThan(b, a); return older === true ? 'medaho' : older === false ? 'novi' : 'nọvi'; }
   }
-  return `hẹnnumẹ (${enRel(rel, sexB, store.P[rel.spouse]?.given || '')})`;
+  return `hẹnnumẹ (${enRel(rel, sexB, first(rel.spouse))})`;
 }
 
 // Relationship word(s) only, e.g. "grandson".
@@ -187,7 +188,7 @@ export function relWord(a, b) {
   const rel = relation(a, b);
   if (!rel || rel.k === 'self') return null;
   const sexB = store.P[b]?.sex;
-  return lang() === 'yo' ? yoRel(rel, sexB, a, b) : lang() === 'gun' ? gunRel(rel, sexB, a, b) : enRel(rel, sexB, store.P[rel.spouse]?.given || 'spouse');
+  return lang() === 'yo' ? yoRel(rel, sexB, a, b) : lang() === 'gun' ? gunRel(rel, sexB, a, b) : enRel(rel, sexB, first(rel.spouse) || 'spouse');
 }
 
 // Full sentence: "Seyon is Miwawiwe's son".

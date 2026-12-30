@@ -1,8 +1,9 @@
 // Full descendant chart with pan/zoom, collapsible branches and branch colours.
-import * as d3 from 'https://cdn.jsdelivr.net/npm/d3@7.9.0/+esm';
-import { store, person, unionsOf, kidsOf, spouseIn, displayName, lifeSpan, initials, mainFounder, founderFor, descendants, parentsOf, spousesOf, search, contextLine } from './data.js';
+import * as d3 from './d3.js';
+import { store, nameParts, person, unionsOf, kidsOf, spouseIn, displayName, lifeSpan, initials, mainFounder, founderFor, descendants, parentsOf, spousesOf, search, contextLine } from './data.js';
 import { t } from './i18n.js';
 import { esc, icon, html, $, download, toast, srcAttr, attachSearch, avatar } from './ui.js';
+import { resolveMedia } from './backend.js';
 import { getMe, setMe } from './person.js';
 import { relWord } from './relate.js';
 
@@ -108,7 +109,7 @@ export function renderChart(view, { root, focusId, branch, onOpen, onRoot, onBra
         <button class="icon-btn" data-act="png" title="${t('exportPng')}" aria-label="${t('exportPng')}">${icon('download')}</button>
       </div>
     </div>
-    <svg class="chart-svg" role="img" aria-label="${esc(t('tabChart'))}"><style>${CHART_CSS}</style>
+    <svg class="chart-svg" role="group" aria-label="${esc(t('tabChart'))}"><style>${CHART_CSS}</style>
       <defs>${CLIP}</defs>
       <g class="scene"></g></svg>
     <div class="legend" id="legend"></div>
@@ -350,7 +351,9 @@ function draw() {
   }
   scene.html(`<g class="links">${links}</g><g class="cards">${cards}</g>`);
 
-  scene.selectAll('.node').on('click', function (e) {
+  scene.selectAll('.node').attr('tabindex', 0).attr('role', 'button').on('keydown', function (e) {
+    if (e.target === this && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); this.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+  }).on('click', function (e) {
     const pid = this.dataset.pid;
     if (e.target.closest('.tog')) {
       const set = ctx.collapsed;
@@ -371,7 +374,7 @@ function card(pid, x, y, { depth, dup, spouse, bi, hl, toggle, badge, tag }) {
   const name = displayName(p);
   const cut = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
   // first name on one row, surname on the row below
-  const rows = (p.given && p.surname ? [p.given, p.surname] : [name]).map(r => cut(r, 14));
+  const np = nameParts(p), rows = (np.given && np.surname ? [np.given, np.surname] : [name]).map(r => cut(r, 14));
   const sub = cut([p.nickname ? `“${p.nickname}”` : '', lifeSpan(p)].filter(Boolean).join(' · '), 17);
   const ys = rows.length === 2 ? (sub ? [20, 34, 48] : [27, 41]) : (sub ? [27, 42] : [34]);
   const col = colourFor(pid, depth, spouse, bi);
@@ -491,6 +494,25 @@ function defaultCollapse(root, set, depth) {
   walk(root, 0, new Set());
 }
 
+// ---------- printing ----------
+// Print everything that is open in the tree, scaled to the paper, in light colours.
+let undoPrint = null;
+window.addEventListener('beforeprint', () => {
+  if (undoPrint) return;
+  const root = document.documentElement, theme = root.dataset.theme;
+  root.dataset.theme = 'light';
+  const back = () => { theme ? (root.dataset.theme = theme) : delete root.dataset.theme; };
+  undoPrint = back;
+  if (!ctx?.wrap.isConnected) return;
+  const { maxX, maxY } = extents(), svg = ctx.svg.node(), tr = ctx.scene.attr('transform');
+  svg.setAttribute('viewBox', `-15 -20 ${maxX + 30} ${maxY + 40}`);
+  svg.setAttribute('preserveAspectRatio', 'xMidYMin meet');
+  ctx.scene.attr('transform', null);
+  const scene = ctx.scene;
+  undoPrint = () => { back(); svg.removeAttribute('viewBox'); svg.removeAttribute('preserveAspectRatio'); scene.attr('transform', tr); };
+});
+window.addEventListener('afterprint', () => { undoPrint?.(); undoPrint = null; });
+
 // ---------- PNG export ----------
 export async function exportPng() {
   if (!ctx) return;
@@ -507,7 +529,9 @@ export async function exportPng() {
   const imgs = [...clone.querySelectorAll('image')];
   await Promise.all(imgs.map(async im => {
     try {
-      const blob = await (await fetch(im.getAttribute('href'))).blob();
+      // from the tree, not the page: uploaded photos may still be loading on screen
+      const src = await resolveMedia(person(im.closest('[data-pid]').dataset.pid).photo);
+      const blob = await (await fetch(src)).blob();
       im.setAttribute('href', await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); }));
     } catch (e) { im.remove(); }
   }));

@@ -7,7 +7,7 @@ An interactive family tree website, converted from a Quick Family Tree (`.ftz`) 
 - "I am…": pick yourself once and every card, search result and birthday shows how that person is related to you.
 - Person cards with photos, stories, oríkì and voice notes.
 - A "How are we related?" finder that draws the connection as a small family tree.
-- "This month": birthdays and remembrance days, with one-tap WhatsApp greetings and optional phone reminders.
+- "This month": birthdays and remembrance days, what is coming up next, with one-tap WhatsApp greetings and optional phone reminders.
 - A timeline, a photo gallery and family stats.
 - English, Yorùbá and Gungbe, plus light and dark mode.
 - Share links; PNG, print and GEDCOM export.
@@ -22,10 +22,11 @@ An interactive family tree website, converted from a Quick Family Tree (`.ftz`) 
 | Path | What it is |
 |---|---|
 | `index.html`, `css/`, `js/` | The app |
-| `version.js` | App version shown in Settings (`V1.10.1`). **Bump it on every update**; this also refreshes everyone's offline copy. |
+| `version.js` | App version shown in Settings (`V1.11`). **Bump it on every update**; this also refreshes everyone's offline copy. |
 | `config.js` | Settings: Firebase details, WhatsApp number, start person, privacy |
 | `backend/firestore.rules` | Security rules to paste into Firebase |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Installable app (PWA) and offline support |
+| `js/d3.js` | Chart drawing code (parts of D3), bundled so nothing is loaded from an outside site |
 | `data/tree.json` | Starting copy of all people and families (public) |
 | `photos/` | Original face photos (new uploads are stored in Firebase) |
 | `tools/convert-ftz.ps1` | Converts a `.ftz` export into `data/tree.json` + `photos/` |

@@ -93,10 +93,12 @@ export function modal({ title, body, foot = '', wide = false, onClose, sticky = 
   return { el: back, close };
 }
 
-export function confirmBox(message, okLabel = 'OK') {
+// → true (ok) or false. With `no` (a label for the other choice), closing the box without choosing gives null.
+export function confirmBox(message, okLabel = 'OK', no = '') {
   return new Promise(res => {
-    const m = modal({ title: '', body: `<p>${esc(message)}</p>`, foot: `<button class="btn" data-close>${t('cancel')}</button><button class="btn primary" data-ok>${esc(okLabel)}</button>`, onClose: () => res(false) });
+    const m = modal({ title: '', body: `<p>${esc(message)}</p>`, foot: `<button class="btn" ${no ? 'data-no' : 'data-close'}>${esc(no || t('cancel'))}</button><button class="btn primary" data-ok>${esc(okLabel)}</button>`, sticky: !!no, onClose: () => res(no ? null : false) });
     $('[data-ok]', m.el).onclick = () => { res(true); m.close(); };
+    if (no) $('[data-no]', m.el).onclick = () => { res(false); m.close(); };
   });
 }
 
@@ -108,12 +110,27 @@ export function download(filename, content, type = 'application/octet-stream') {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
+// Checks the dates in a form (day/month/year groups) and points at the first impossible one.
+export function validDates(form) {
+  const thisYear = new Date().getFullYear();
+  for (const g of $$('.grid-3', form)) {
+    const [d, m, y] = $$('input,select', g);
+    if (d?.type !== 'number' || y?.type !== 'number') continue;
+    d.max = +m.value ? new Date(+y.value || 2000, +m.value, 0).getDate() : 31;
+  }
+  for (const el of $$('input[type=number]', form)) {
+    if (+el.max === 2100) el.max = thisYear;
+    if (el.offsetParent && !el.checkValidity()) { el.reportValidity(); return false; }
+  }
+  return true;
+}
+
 // Person search box with dropdown. onPick(person).
 export function attachSearch(input, list, onPick, { searchFn, render }) {
   let items = [], sel = -1;
   const draw = () => {
     if (!items.length) { list.innerHTML = input.value.trim() ? `<li class="muted">${t('noResults')}</li>` : ''; list.hidden = !input.value.trim(); return; }
-    list.innerHTML = items.map((p, i) => `<li role="option" data-i="${i}" aria-selected="${i === sel}">${render(p)}</li>`).join('');
+    list.innerHTML = (items.close ? `<li class="muted small">${esc(t('didYouMean'))}</li>` : '') + items.map((p, i) => `<li role="option" data-i="${i}" aria-selected="${i === sel}">${render(p)}</li>`).join('');
     list.hidden = false;
   };
   input.addEventListener('input', () => { items = searchFn(input.value); sel = items.length ? 0 : -1; draw(); });

@@ -155,7 +155,9 @@ async function idToken() {
     body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(refresh)}`,
   });
   const j = await res.json();
-  if (!res.ok) { signOut(); throw new Error('signed-out'); }
+  // 400 = the sign-in is no longer valid; anything else is a passing fault, so stay signed in
+  if (res.status === 400) { signOut(); throw new Error('signed-out'); }
+  if (!res.ok) throw new Error(j.error?.message || `HTTP ${res.status}`);
   AUTH.token = j.id_token; AUTH.exp = Date.now() + (+j.expires_in - 60) * 1000;
   store(j.refresh_token, remembered());
   return AUTH.token;

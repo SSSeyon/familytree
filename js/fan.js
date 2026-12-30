@@ -1,6 +1,6 @@
 // Fan chart: a person in the middle and their forebears in rings around them.
-import * as d3 from 'https://cdn.jsdelivr.net/npm/d3@7.9.0/+esm';
-import { person, parentsOf, displayName, lifeSpan, initials } from './data.js';
+import * as d3 from './d3.js';
+import { nameParts, person, parentsOf, displayName, lifeSpan, initials } from './data.js';
 import { t } from './i18n.js';
 import { esc, icon, html, $, srcAttr } from './ui.js';
 
@@ -90,7 +90,8 @@ export function renderFan(view, pid, { onOpen, onBranch }) {
       const across = radial ? r1 * span - 4 : RING[g] - 8;          // lines that fit
       const fs = g <= 2 ? 11.5 : g <= 4 ? 10.5 : g === 5 ? 9.5 : 8.5;
       const cut = s => { const m = Math.floor(room / (fs * 0.56)); return s.length > m ? s.slice(0, Math.max(1, m - 1)) + '…' : s; };
-      let lines = (q2.given && q2.surname ? [q2.given, q2.surname] : [displayName(q2)]).map(s => ['n', cut(s)]);
+      const np = nameParts(q2);
+      let lines = (np.given && np.surname ? [np.given, np.surname] : [displayName(q2)]).map(s => ['n', cut(s)]);
       if (lifeSpan(q2)) lines.push(['s', cut(lifeSpan(q2))]);
       lines = lines.slice(0, Math.max(1, Math.floor(across / (fs + 2))));
       const lh = fs + 2, top = -((lines.length - 1) * lh) / 2 + fs * 0.35;
@@ -115,7 +116,7 @@ export function renderFan(view, pid, { onOpen, onBranch }) {
   const zoom = d3.zoom().scaleExtent([0.1, 4]).on('zoom', e => scene.attr('transform', e.transform));
   svg.call(zoom).on('dblclick.zoom', null);
   const fit = (animate) => {
-    const top = 64, bottom = 70, pad = 12;
+    const top = 64, bottom = $('.legend', wrap).getBoundingClientRect().height + 24, pad = 12;
     const bw = tall ? R : 2 * R, bh = tall ? 2 * R : R;
     const k = Math.min(2, (w - pad * 2) / bw, (h - top - bottom) / bh);
     const tx = tall ? pad + (w - pad * 2 - R * k) / 2 : w / 2;

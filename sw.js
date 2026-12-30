@@ -3,19 +3,20 @@
 importScripts('version.js');
 const VERSION = 'ft-' + self.APP_VERSION;
 const REM_CACHE = 'ft-reminders'; // written by js/month.js
+const MEDIA = 'ft-media'; // uploaded photos and voice notes: kept across updates
 const SHELL = [
   './', 'index.html', 'version.js', 'config.js', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/data.js', 'js/i18n.js', 'js/ui.js', 'js/chart.js', 'js/views.js', 'js/person.js',
-  'js/relate.js', 'js/editor.js', 'js/export.js', 'js/settings.js', 'js/backend.js', 'js/month.js', 'js/fan.js', 'js/check.js', 'js/family.js', 'js/news.js', 'js/crop.js',
+  'js/relate.js', 'js/editor.js', 'js/export.js', 'js/settings.js', 'js/backend.js', 'js/month.js', 'js/fan.js', 'js/check.js', 'js/family.js', 'js/news.js', 'js/crop.js', 'js/d3.js',
   'data/tree.json', 'icons/icon-192.png', 'icons/favicon-64.png',
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 // Other apps share this address (ssseyon.github.io) and its storage: only ever clear our own.
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ft-') && k !== VERSION && k !== REM_CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('ft-') && ![VERSION, REM_CACHE, MEDIA].includes(k)).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 self.addEventListener('fetch', e => {
@@ -23,26 +24,27 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   // uploaded photos / voice notes never change once saved, so keep them
-  if (url.hostname === 'firestore.googleapis.com' && url.pathname.includes('/documents/media/')) return e.respondWith(cacheFirst(req));
+  if (url.hostname === 'firestore.googleapis.com' && url.pathname.includes('/documents/media/')) return e.respondWith(cacheFirst(req, MEDIA));
   // other live data (the tree, sign-in) always goes to the network; the app keeps its own copy
   if (url.hostname.endsWith('googleapis.com')) return;
   const sameOrigin = url.origin === location.origin;
   const isPhoto = /\/(photos|icons)\//.test(url.pathname);
-  const isCdn = /cdn\.jsdelivr\.net|fonts\.(googleapis|gstatic)\.com/.test(url.hostname);
-  if (isPhoto || isCdn) e.respondWith(cacheFirst(req));
+  const isFont = /^fonts\.(googleapis|gstatic)\.com$/.test(url.hostname);
+  if (isPhoto || isFont) e.respondWith(cacheFirst(req));
   else if (sameOrigin) e.respondWith(networkFirst(req));
 });
 
-async function cacheFirst(req) {
+async function cacheFirst(req, name = VERSION) {
   const hit = await caches.match(req);
   if (hit) return hit;
   const res = await fetch(req);
-  if (res.ok || res.type === 'opaque') (await caches.open(VERSION)).put(req, res.clone());
+  if (res.ok || res.type === 'opaque') (await caches.open(name)).put(req, res.clone());
   return res;
 }
 async function networkFirst(req) {
   try {
-    const res = await fetch(req);
+    // always check with the server, so an update never mixes old and new files
+    const res = await fetch(req, { cache: 'no-cache' });
     if (res.ok) (await caches.open(VERSION)).put(req, res.clone());
     return res;
   } catch (err) {
